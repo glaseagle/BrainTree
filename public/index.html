@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generative Image Tree</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+</head>
+<body>
+    <div id="controls">
+        <div class="control-group">
+            <label for="file-upload" class="button">Upload Image</label>
+            <input type="file" id="file-upload" accept="image/*" style="display: none;">
+            <div class="toggle-switch">
+                <span>Upload</span>
+                <label class="switch">
+                    <input type="checkbox" id="source-toggle">
+                    <span class="slider"></span>
+                </label>
+                <span>Webcam</span>
+            </div>
+            <button id="generate-btn">Generate Tree</button>
+            <button id="reset-btn">Reset</button>
+        </div>
+        <div class="control-group">
+            <div id="progress-indicator">
+                <span>Queued: <span id="queued-count">0</span></span>
+                <span>Running: <span id="running-count">0</span></span>
+                <span>Done: <span id="done-count">0</span></span>
+            </div>
+            <div class="toggle-switch">
+                <span>Light</span>
+                <label class="switch">
+                    <input type="checkbox" id="theme-toggle">
+                    <span class="slider"></span>
+                </label>
+                <span>Dark</span>
+            </div>
+        </div>
+    </div>
+    <div id="canvas-container"></div>
+    <div id="tooltip" class="tooltip"></div>
+    <div id="modal" class="modal">
+        <span class="close">&times;</span>
+        <img class="modal-content" id="modal-img">
+        <div id="modal-caption"></div>
+    </div>
+    <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,7 +1,11 @@
 # Settings to manage and configure a Firebase App Hosting backend.
 # https://firebase.google.com/docs/app-hosting/configure
-
+# This file is for Next.js-based apps. Since we are serving static files,
+# it is not strictly necessary but kept for potential future use.
 runConfig:
-  # Increase this value if you'd like to automatically spin up
-  # more instances in response to increased traffic.
   maxInstances: 1
+# A static site does not need a run command.
+# If you were running a server, you would add a run command here.
+# For example:
+# run: npm run start
+# We will use firebase.json to configure Firebase Hosting for a static site.
