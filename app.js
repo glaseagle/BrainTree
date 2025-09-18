@@ -1,0 +1,382 @@
+import { generateVariant } from './model.js';
+import { calculateLayout } from './layout.js';
+
+const sketch = (p) => {
+    let sourceImg;
+    let video;
+    let useWebcam = false;
+    let tree = [];
+    let nodePositions = {};
+    let isGenerating = false;
+    let jobQueue = [];
+    let activeJobs = 0;
+    const MAX_CONCURRENT_JOBS = 3;
+
+    const fileUpload = document.getElementById('file-upload');
+    const sourceToggle = document.getElementById('source-toggle');
+    const generateBtn = document.getElementById('generate-btn');
+    const resetBtn = document.getElementById('reset-btn');
+    const themeToggle = document.getElementById('theme-toggle');
+    const tooltip = document.getElementById('tooltip');
+    const modal = document.getElementById('modal');
+    const modalImg = document.getElementById('modal-img');
+    const modalCaption = document.getElementById('modal-caption');
+    const closeModal = document.getElementsByClassName('close')[0];
+
+    const queuedCountEl = document.getElementById('queued-count');
+    const runningCountEl = document.getElementById('running-count');
+    const doneCountEl = document.getElementById('done-count');
+    
+    const BORDER_COLORS = {
+        root: '#888',
+        left: '#2B6CB0',
+        right: '#C53030'
+    };
+
+    p.setup = () => {
+        const canvasContainer = document.getElementById('canvas-container');
+        const w = canvasContainer.offsetWidth;
+        const h = canvasContainer.offsetHeight;
+        const canvas = p.createCanvas(w, h);
+        canvas.parent(canvasContainer);
+        p.frameRate(10);
+
+        setupDOM();
+    };
+    
+    function setupDOM() {
+        fileUpload.addEventListener('change', handleFile);
+        sourceToggle.addEventListener('change', toggleSource);
+        generateBtn.addEventListener('click', startGeneration);
+        resetBtn.addEventListener('click', reset);
+        themeToggle.addEventListener('change', toggleTheme);
+        closeModal.onclick = () => modal.style.display = "none";
+        
+        if (localStorage.getItem('theme') === 'dark') {
+            document.body.classList.add('dark-theme');
+            themeToggle.checked = true;
+        }
+
+        updateButtonStates();
+    }
+    
+    function toggleTheme(e) {
+        if (e.target.checked) {
+            document.body.classList.add('dark-theme');
+            localStorage.setItem('theme', 'dark');
+        } else {
+            document.body.classList.remove('dark-theme');
+            localStorage.setItem('theme', 'light');
+        }
+    }
+
+    function toggleSource(e) {
+        useWebcam = e.target.checked;
+        sourceImg = null;
+        if (useWebcam) {
+            if (!video) {
+                video = p.createCapture(p.VIDEO);
+                video.size(640, 480);
+                video.hide();
+            }
+        } else {
+            if (video) {
+                video.stop();
+                video.remove();
+                video = null;
+            }
+        }
+        reset();
+    }
+
+    function handleFile(e) {
+        const file = e.target.files[0];
+        if (file) {
+            p.loadImage(URL.createObjectURL(file), img => {
+                sourceImg = img;
+                reset();
+                createRootNode(sourceImg);
+            });
+        }
+    }
+    
+    function createRootNode(img) {
+        const gfx = p.createGraphics(640, 480);
+        gfx.imageMode(p.CENTER);
+        const r = 640 / 480;
+        const ir = img.width / img.height;
+        if (r > ir) {
+             gfx.image(img, 320, 240, 640 * ir/r, 480);
+        } else {
+             gfx.image(img, 320, 240, 640, 480 * r/ir);
+        }
+
+        const b64 = gfx.canvas.toDataURL('image/png');
+        
+        tree = [{
+            id: 'root',
+            parentId: null,
+            depth: 0,
+            brain: 'root',
+            img: gfx,
+            srcB64: b64,
+            prompt: 'Original Image'
+        }];
+        
+        nodePositions = calculateLayout(tree, p.width, p.height);
+        updateButtonStates();
+    }
+
+    function startGeneration() {
+        if (useWebcam && video) {
+            createRootNode(video.get());
+        }
+
+        if (tree.length === 0) {
+            alert("Please upload an image or enable webcam first.");
+            return;
+        }
+        
+        isGenerating = true;
+        p.frameRate(30);
+        updateButtonStates();
+        
+        const rootNode = tree[0];
+        branch(rootNode);
+    }
+
+    function branch(parentNode) {
+        if (parentNode.depth >= 3) return;
+
+        const childrenToCreate = getChildrenBrainTypes(parentNode.brain);
+
+        childrenToCreate.forEach((brainType, index) => {
+            const id = `${parentNode.id}-${brainType[0]}${index}`;
+            const prompt = getPrompt(brainType, parentNode.prompt);
+            
+            const newNode = {
+                id,
+                parentId: parentNode.id,
+                depth: parentNode.depth + 1,
+                brain: brainType,
+                img: null,
+                srcB64: parentNode.srcB64,
+                prompt,
+                siblingIndex: index
+            };
+            tree.push(newNode);
+
+            jobQueue.push({ node: newNode, parentB64: parentNode.srcB64 });
+        });
+        nodePositions = calculateLayout(tree, p.width, p.height);
+        updateProgress();
+        processQueue();
+    }
+    
+    function getChildrenBrainTypes(parentBrain) {
+        if (parentBrain === 'root') return ['left', 'right'];
+        if (parentBrain === 'left') return ['left', 'right'];
+        if (parentBrain === 'right') return ['right', 'left'];
+        return [];
+    }
+
+    function getPrompt(brainType, parentPrompt) {
+        const uuid = ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c =>
+            (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)
+        );
+        const mutation = `variation seed: ${uuid}, ${Math.random() > 0.5 ? 'increase' : 'decrease'} abstraction level slightly.`;
+        
+        if (brainType === 'left') {
+            return `Render a left-brain reinterpretation of the image; focus on structure; symmetry; grids; typographic overlays; muted palette; blueprint vibe; clarity over emotion. ${mutation}`;
+        }
+        if (brainType === 'right') {
+            return `Render a right-brain reinterpretation of the image; focus on creativity; texture; abstraction; expressive brush strokes; vivid palette; emotional intensity. ${mutation}`;
+        }
+        return '';
+    }
+
+    async function processQueue() {
+        if (activeJobs >= MAX_CONCURRENT_JOBS || jobQueue.length === 0) {
+            return;
+        }
+
+        activeJobs++;
+        const job = jobQueue.shift();
+        updateProgress();
+
+        try {
+            console.log(`Generating node ${job.node.id} (depth: ${job.node.depth}, brain: ${job.node.brain})`);
+            const resultImg = await generateVariant({ 
+                base64: job.parentB64, 
+                prompt: job.node.prompt,
+            });
+
+            const gfx = p.createGraphics(resultImg.width, resultImg.height);
+            gfx.image(resultImg, 0, 0);
+
+            job.node.img = gfx;
+            job.node.srcB64 = gfx.canvas.toDataURL('image/png'); // for its children
+            
+            branch(job.node);
+        } catch (error) {
+            console.error(`Failed to generate node ${job.node.id}:`, error);
+            // Optionally add error state to node for visual feedback
+        } finally {
+            activeJobs--;
+            updateProgress();
+            processQueue();
+            if(jobQueue.length === 0 && activeJobs === 0) {
+                isGenerating = false;
+                p.frameRate(10);
+                updateButtonStates();
+            }
+        }
+    }
+    
+    function reset() {
+        isGenerating = false;
+        jobQueue = [];
+        activeJobs = 0;
+        tree = [];
+        nodePositions = {};
+        if (useWebcam && video) {
+            // keep video running
+        } else {
+            sourceImg = null;
+            fileUpload.value = '';
+        }
+        updateButtonStates();
+        updateProgress();
+    }
+    
+    function updateButtonStates() {
+        generateBtn.disabled = (tree.length === 0 && !useWebcam) || isGenerating;
+        resetBtn.disabled = tree.length === 0 || isGenerating;
+        fileUpload.disabled = isGenerating;
+    }
+
+    function updateProgress() {
+        queuedCountEl.textContent = jobQueue.length;
+        runningCountEl.textContent = activeJobs;
+        const doneCount = tree.filter(n => n.img).length;
+        doneCountEl.textContent = doneCount;
+    }
+
+
+    p.draw = () => {
+        p.background(getComputedStyle(document.body).getPropertyValue('--bg-color'));
+
+        if (useWebcam && !sourceImg && tree.length === 0) {
+            if (video) {
+                p.push();
+                p.translate(p.width / 2, p.height / 2);
+                p.imageMode(p.CENTER);
+                p.image(video, 0, 0, 640, 480);
+                p.pop();
+            }
+        }
+
+        if (tree.length === 0) return;
+
+        // Draw connections
+        p.stroke(getComputedStyle(document.body).getPropertyValue('--border-color'));
+        p.strokeWeight(1);
+        tree.forEach(node => {
+            if (node.parentId && nodePositions[node.id] && nodePositions[node.parentId]) {
+                const pos = nodePositions[node.id];
+                const parentPos = nodePositions[node.parentId];
+                p.line(pos.x, pos.y, parentPos.x, parentPos.y);
+            }
+        });
+
+        // Draw nodes
+        p.noStroke();
+        let hoveredNode = null;
+        Object.entries(nodePositions).forEach(([id, pos]) => {
+            const node = tree.find(n => n.id === id);
+            if (!node) return;
+
+            const isHovered = p.mouseX > pos.x - pos.w / 2 && p.mouseX < pos.x + pos.w / 2 &&
+                              p.mouseY > pos.y - pos.h / 2 && p.mouseY < pos.y + pos.h / 2;
+            
+            if (isHovered) {
+                hoveredNode = node;
+            }
+
+            // Border
+            p.fill(BORDER_COLORS[node.brain]);
+            p.rectMode(p.CENTER);
+            const borderWidth = isHovered ? 4 : 2;
+            p.rect(pos.x, pos.y, pos.w + borderWidth * 2, pos.h + borderWidth * 2, 8);
+
+            // Image
+            if (node.img) {
+                p.imageMode(p.CENTER);
+                p.image(node.img, pos.x, pos.y, pos.w, pos.h);
+            } else {
+                p.fill(getComputedStyle(document.body).getPropertyValue('--border-color'));
+                p.rect(pos.x, pos.y, pos.w, pos.h, 6);
+                if (isGenerating) {
+                    p.push();
+                    p.translate(pos.x, pos.y);
+                    p.stroke(getComputedStyle(document.body).getPropertyValue('--text-color'));
+                    p.strokeWeight(1);
+                    p.rotate(p.frameCount * 0.1);
+                    p.line(0, -5, 0, 5);
+                    p.line(-5, 0, 5, 0);
+                    p.pop();
+                }
+            }
+            
+            // Label
+            p.fill(getComputedStyle(document.body).getPropertyValue('--text-color'));
+            p.textAlign(p.CENTER, p.TOP);
+            p.textSize(10);
+            let label = `${node.brain.charAt(0).toUpperCase() + node.brain.slice(1)} ${node.depth}`;
+            if (node.depth > 0) {
+                 const parent = tree.find(n=>n.id === node.parentId);
+                 const siblingIndex = parent ? tree.filter(n=> n.parentId === parent.id).findIndex(n=>n.id===node.id) : 0;
+                 label += `.${siblingIndex+1}`
+            }
+            p.text(label, pos.x, pos.y + pos.h / 2 + 5);
+
+        });
+
+        // Tooltip
+        if (hoveredNode) {
+            tooltip.style.display = 'block';
+            tooltip.style.left = `${p.mouseX + 15}px`;
+            tooltip.style.top = `${p.mouseY + 15}px`;
+            tooltip.innerHTML = `<b>${hoveredNode.brain}</b> (depth ${hoveredNode.depth})<hr style="margin: 4px 0; border-color: var(--border-color);"><small>${hoveredNode.prompt}</small>`;
+        } else {
+            tooltip.style.display = 'none';
+        }
+    };
+
+    p.mouseClicked = () => {
+        if(isGenerating) return;
+
+        Object.entries(nodePositions).forEach(([id, pos]) => {
+            const node = tree.find(n => n.id === id);
+            if (!node || !node.img) return;
+
+            if (p.mouseX > pos.x - pos.w / 2 && p.mouseX < pos.x + pos.w / 2 &&
+                p.mouseY > pos.y - pos.h / 2 && p.mouseY < pos.y + pos.h / 2) {
+                
+                modal.style.display = "flex";
+                modalImg.src = node.img.canvas.toDataURL();
+                modalCaption.textContent = node.prompt;
+            }
+        });
+    };
+
+    p.windowResized = () => {
+        const canvasContainer = document.getElementById('canvas-container');
+        const w = canvasContainer.offsetWidth;
+        const h = canvasContainer.offsetHeight;
+        p.resizeCanvas(w, h);
+        nodePositions = calculateLayout(tree, p.width, p.height);
+    };
+};
+
+new p5(sketch);
