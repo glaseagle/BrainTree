@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import Image from 'next/image';
-import { generateImageFromWebcamAndPrompt } from '@/ai/flows/generate-image-from-webcam-and-prompt';
+// import { generateImageFromWebcamAndPrompt } from '@/ai/flows/generate-image-from-webcam-and-prompt'; // No longer needed
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
@@ -93,22 +93,49 @@ export default function WebcamWonders() {
     setIsLoading(true);
     setTransformedImage(null);
 
-    try {
-      const result = await generateImageFromWebcamAndPrompt({
-        imageDataUri: capturedImage,
+    const replicateProxy = "https://itp-ima-replicate-proxy.web.app/api/create_n_get";
+    const authToken = ""; // As per the p5.js example
+
+    const postData = {
+      model: "google/nano-banana",
+      input: {
         prompt: prompt,
-      });
-      if (result.transformedImage) {
-        setTransformedImage(result.transformedImage);
+        image_input: [capturedImage],
+        output_format: "png",
+      },
+    };
+
+    const options = {
+      headers: {
+        "Content-Type": `application/json`,
+        'Authorization': `Bearer ${authToken}`,
+      },
+      method: "POST",
+      body: JSON.stringify(postData),
+    };
+
+    try {
+      const response = await fetch(replicateProxy, options);
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Proxy request failed with status ${response.status}: ${errorText}`);
+      }
+      const result = await response.json();
+
+      if (result.output) {
+        // The proxy returns a URL, but the p5 example uses loadImage, which suggests it might also handle data URIs.
+        // Let's assume the output is a URL to the image that we can use directly.
+        // If the proxy returns a data URI, this will also work.
+        setTransformedImage(result.output);
       } else {
-        throw new Error("The AI model did not return an image.");
+        throw new Error("The proxy did not return an image URL in the output.");
       }
     } catch (error) {
-      console.error("Error transforming image:", error);
+      console.error("Error transforming image via proxy:", error);
       toast({
         variant: "destructive",
         title: "Transformation Failed",
-        description: "Something went wrong while generating the image. Please try again.",
+        description: "Something went wrong while generating the image using the proxy. Please try again.",
       });
     } finally {
       setIsLoading(false);
@@ -239,3 +266,5 @@ export default function WebcamWonders() {
     </div>
   );
 }
+
+    

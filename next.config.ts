@@ -28,6 +28,12 @@ const nextConfig: NextConfig = {
         port: '',
         pathname: '/**',
       },
+      {
+        protocol: 'https',
+        hostname: 'replicate.delivery',
+        port: '',
+        pathname: '/**',
+      }
     ],
   },
   experimental: {
@@ -38,3 +44,5 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
+
+    
