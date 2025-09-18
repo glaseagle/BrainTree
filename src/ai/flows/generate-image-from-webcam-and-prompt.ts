@@ -32,14 +32,6 @@ export async function generateImageFromWebcamAndPrompt(input: GenerateImageFromW
   return generateImageFromWebcamAndPromptFlow(input);
 }
 
-const generateImageFromWebcamAndPromptPrompt = ai.definePrompt({
-  name: 'generateImageFromWebcamAndPromptPrompt',
-  input: {schema: GenerateImageFromWebcamAndPromptInputSchema},
-  output: {schema: GenerateImageFromWebcamAndPromptOutputSchema},
-  prompt: `Transform the given image based on the following prompt:\n\nPrompt: {{{prompt}}}\n\nImage: {{media url=imageDataUri}}\n\nReturn the transformed image as a data URI.
-`,
-});
-
 const generateImageFromWebcamAndPromptFlow = ai.defineFlow(
   {
     name: 'generateImageFromWebcamAndPromptFlow',
@@ -48,7 +40,7 @@ const generateImageFromWebcamAndPromptFlow = ai.defineFlow(
   },
   async input => {
     const {media} = await ai.generate({
-      model: 'googleai/gemini-2.5-flash-image-preview',
+      model: 'google/nano-banana',
       prompt: [
         {media: {url: input.imageDataUri}},
         {text: input.prompt},
@@ -58,6 +50,10 @@ const generateImageFromWebcamAndPromptFlow = ai.defineFlow(
       },
     });
 
-    return {transformedImage: media!.url};
+    if (!media || !media.url) {
+      throw new Error('The AI model did not return an image.');
+    }
+
+    return {transformedImage: media.url};
   }
 );
