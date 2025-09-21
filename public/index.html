@@ -22,6 +22,8 @@
             </div>
             <button id="generate-btn">Generate Tree</button>
             <button id="reset-btn">Reset</button>
+            <label for="branch-count" class="branch-label">Branches</label>
+            <input type="number" id="branch-count" min="1" max="4" step="1" value="2">
         </div>
         <div class="control-group">
             <div id="progress-indicator">
@@ -37,6 +39,7 @@
                 </label>
                 <span>Dark</span>
             </div>
+            <div id="layout-controls" class="control-group"></div>
         </div>
     </div>
     <div id="canvas-container"></div>
