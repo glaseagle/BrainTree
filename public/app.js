@@ -10,13 +10,31 @@ const sketch = (p) => {
     let isGenerating = false;
     let jobQueue = [];
     let activeJobs = 0;
+    let layoutMode = 'tree';
+    let branchCount = 2;
+    let maxGenerations = 3;
+    let organizeSpectrumBtn = null;
+    let organizeGridBtn = null;
+    let savedTreePositions = null;
+    let draggingNodeId = null;
+    let dragOffsetX = 0;
+    let dragOffsetY = 0;
+    let dragMoved = false;
+    let panActive = false;
+    let panLastX = 0;
+    let panLastY = 0;
     const MAX_CONCURRENT_JOBS = 3;
+    const MIN_GENERATIONS = 1;
+    const MAX_GENERATIONS = 5;
 
     const fileUpload = document.getElementById('file-upload');
     const sourceToggle = document.getElementById('source-toggle');
     const generateBtn = document.getElementById('generate-btn');
     const resetBtn = document.getElementById('reset-btn');
     const themeToggle = document.getElementById('theme-toggle');
+    const branchInput = document.getElementById('branch-count');
+    const generationInput = document.getElementById('generation-count');
+    const layoutControls = document.getElementById('layout-controls');
     const tooltip = document.getElementById('tooltip');
     const modal = document.getElementById('modal');
     const modalImg = document.getElementById('modal-img');
@@ -51,7 +69,11 @@ const sketch = (p) => {
         resetBtn.addEventListener('click', reset);
         themeToggle.addEventListener('change', toggleTheme);
         closeModal.onclick = () => modal.style.display = "none";
-        
+        branchInput.value = branchCount;
+        branchInput.addEventListener('change', handleBranchChange);
+        generationInput.value = maxGenerations;
+        generationInput.addEventListener('change', handleGenerationChange);
+
         if (localStorage.getItem('theme') === 'dark') {
             document.body.classList.add('dark-theme');
             themeToggle.checked = true;
@@ -89,6 +111,43 @@ const sketch = (p) => {
         reset();
     }
 
+    function handleBranchChange(e) {
+        const parsed = parseInt(e.target.value, 10);
+        if (Number.isNaN(parsed)) {
+            e.target.value = branchCount;
+            return;
+        }
+
+        const clamped = Math.min(Math.max(parsed, 1), 4);
+        branchCount = clamped;
+        e.target.value = branchCount;
+
+        if (!isGenerating && tree.length > 0) {
+            layoutMode = 'tree';
+            nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+            savedTreePositions = null;
+            updateOrganizeButtonsState();
+        }
+    }
+
+    function handleGenerationChange(e) {
+        const parsed = parseInt(e.target.value, 10);
+        if (Number.isNaN(parsed)) {
+            e.target.value = maxGenerations;
+            return;
+        }
+
+        const clamped = Math.min(Math.max(parsed, MIN_GENERATIONS), MAX_GENERATIONS);
+        maxGenerations = clamped;
+        e.target.value = maxGenerations;
+
+        if (!isGenerating && tree.length > 0 && layoutMode === 'tree') {
+            nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+            savedTreePositions = null;
+            updateOrganizeButtonsState();
+        }
+    }
+
     function handleFile(e) {
         const file = e.target.files[0];
         if (file) {
@@ -123,8 +182,10 @@ const sketch = (p) => {
             prompt: 'Original Image'
         }];
         
-        nodePositions = calculateLayout(tree, p.width, p.height);
+        nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+        savedTreePositions = null;
         updateButtonStates();
+        updateOrganizeButtonsState();
     }
 
     function startGeneration() {
@@ -136,17 +197,30 @@ const sketch = (p) => {
             alert("Please upload an image or enable webcam first.");
             return;
         }
-        
+
+        const requestedGenerations = parseInt(generationInput.value, 10);
+        if (!Number.isNaN(requestedGenerations)) {
+            maxGenerations = Math.min(Math.max(requestedGenerations, MIN_GENERATIONS), MAX_GENERATIONS);
+            generationInput.value = maxGenerations;
+        }
+
+        layoutMode = 'tree';
+        if (tree.length > 0) {
+            nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+        }
+        savedTreePositions = null;
+        removeOrganizeButtons();
+
         isGenerating = true;
         p.frameRate(30);
         updateButtonStates();
-        
+
         const rootNode = tree[0];
         branch(rootNode);
     }
 
     function branch(parentNode) {
-        if (parentNode.depth >= 3) return;
+        if (parentNode.depth >= maxGenerations) return;
 
         const childrenToCreate = getChildrenBrainTypes(parentNode.brain);
 
@@ -168,16 +242,22 @@ const sketch = (p) => {
 
             jobQueue.push({ node: newNode, parentB64: parentNode.srcB64 });
         });
-        nodePositions = calculateLayout(tree, p.width, p.height);
+        nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+        savedTreePositions = null;
         updateProgress();
         processQueue();
     }
-    
+
     function getChildrenBrainTypes(parentBrain) {
-        if (parentBrain === 'root') return ['left', 'right'];
-        if (parentBrain === 'left') return ['left', 'right'];
-        if (parentBrain === 'right') return ['right', 'left'];
-        return [];
+        const pattern = parentBrain === 'right' ? ['right', 'left'] : ['left', 'right'];
+        const children = [];
+        const count = Math.max(1, branchCount);
+
+        for (let i = 0; i < count; i++) {
+            children.push(pattern[i % pattern.length]);
+        }
+
+        return children;
     }
 
     function getPrompt(brainType, parentPrompt) {
@@ -229,30 +309,165 @@ const sketch = (p) => {
                 isGenerating = false;
                 p.frameRate(10);
                 updateButtonStates();
+                maybeCreateOrganizeButtons();
             }
         }
     }
-    
+
     function reset() {
         isGenerating = false;
         jobQueue = [];
         activeJobs = 0;
         tree = [];
         nodePositions = {};
+        layoutMode = 'tree';
+        savedTreePositions = null;
         if (useWebcam && video) {
             // keep video running
         } else {
             sourceImg = null;
             fileUpload.value = '';
         }
+        removeOrganizeButtons();
+        branchInput.value = branchCount;
+        generationInput.value = maxGenerations;
         updateButtonStates();
         updateProgress();
+        updateOrganizeButtonsState();
     }
-    
+
     function updateButtonStates() {
         generateBtn.disabled = (tree.length === 0 && !useWebcam) || isGenerating;
         resetBtn.disabled = tree.length === 0 || isGenerating;
         fileUpload.disabled = isGenerating;
+        branchInput.disabled = isGenerating;
+        generationInput.disabled = isGenerating;
+        if (organizeSpectrumBtn) {
+            organizeSpectrumBtn.disabled = isGenerating || !canOrganize();
+        }
+        if (organizeGridBtn) {
+            organizeGridBtn.disabled = isGenerating || !canOrganize();
+        }
+    }
+
+    function canOrganize() {
+        return tree.length > 0 && tree.every(node => node.img);
+    }
+
+    function maybeCreateOrganizeButtons() {
+        if (!layoutControls) return;
+
+        if (!canOrganize()) {
+            updateOrganizeButtonsState();
+            return;
+        }
+
+        if (!organizeSpectrumBtn) {
+            organizeSpectrumBtn = document.createElement('button');
+            organizeSpectrumBtn.id = 'organize-spectrum-btn';
+            organizeSpectrumBtn.type = 'button';
+            organizeSpectrumBtn.textContent = 'Organize: Spectrum';
+            organizeSpectrumBtn.addEventListener('click', handleOrganizeSpectrum);
+            layoutControls.appendChild(organizeSpectrumBtn);
+        }
+
+        if (!organizeGridBtn) {
+            organizeGridBtn = document.createElement('button');
+            organizeGridBtn.id = 'organize-grid-btn';
+            organizeGridBtn.type = 'button';
+            organizeGridBtn.textContent = 'Organize: Grid';
+            organizeGridBtn.addEventListener('click', handleOrganizeGrid);
+            layoutControls.appendChild(organizeGridBtn);
+        }
+
+        updateOrganizeButtonsState();
+        updateButtonStates();
+    }
+
+    function removeOrganizeButtons() {
+        if (organizeSpectrumBtn) {
+            organizeSpectrumBtn.removeEventListener('click', handleOrganizeSpectrum);
+            organizeSpectrumBtn.remove();
+            organizeSpectrumBtn = null;
+        }
+        if (organizeGridBtn) {
+            organizeGridBtn.removeEventListener('click', handleOrganizeGrid);
+            organizeGridBtn.remove();
+            organizeGridBtn = null;
+        }
+        savedTreePositions = null;
+    }
+
+    function updateOrganizeButtonsState() {
+        const activeSpectrum = layoutMode === 'spectrum';
+        const activeGrid = layoutMode === 'grid';
+
+        if (organizeSpectrumBtn) {
+            organizeSpectrumBtn.textContent = 'Organize: Spectrum';
+            organizeSpectrumBtn.disabled = isGenerating || !canOrganize();
+            organizeSpectrumBtn.setAttribute('aria-pressed', activeSpectrum);
+            organizeSpectrumBtn.title = activeSpectrum ? 'Restore tree layout' : 'Arrange nodes along a spectrum';
+        }
+
+        if (organizeGridBtn) {
+            organizeGridBtn.textContent = 'Organize: Grid';
+            organizeGridBtn.disabled = isGenerating || !canOrganize();
+            organizeGridBtn.setAttribute('aria-pressed', activeGrid);
+            organizeGridBtn.title = activeGrid ? 'Restore tree layout' : 'Arrange nodes on a grid';
+        }
+    }
+
+    function handleOrganizeSpectrum() {
+        if (!canOrganize()) return;
+
+        if (layoutMode === 'spectrum') {
+            restoreTreeLayout();
+        } else {
+            setLayoutMode('spectrum');
+        }
+
+        updateOrganizeButtonsState();
+    }
+
+    function handleOrganizeGrid() {
+        if (!canOrganize()) return;
+
+        if (layoutMode === 'grid') {
+            restoreTreeLayout();
+        } else {
+            setLayoutMode('grid');
+        }
+
+        updateOrganizeButtonsState();
+    }
+
+    function setLayoutMode(newMode) {
+        if (layoutMode === newMode || tree.length === 0) return;
+
+        if (layoutMode === 'tree' && newMode !== 'tree') {
+            savedTreePositions = clonePositions(nodePositions);
+        }
+
+        layoutMode = newMode;
+        nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+    }
+
+    function restoreTreeLayout() {
+        layoutMode = 'tree';
+        if (savedTreePositions) {
+            nodePositions = clonePositions(savedTreePositions);
+        } else {
+            nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+        }
+        savedTreePositions = null;
+    }
+
+    function clonePositions(positions) {
+        const cloned = {};
+        Object.entries(positions || {}).forEach(([id, pos]) => {
+            cloned[id] = { ...pos };
+        });
+        return cloned;
     }
 
     function updateProgress() {
@@ -260,6 +475,19 @@ const sketch = (p) => {
         runningCountEl.textContent = activeJobs;
         const doneCount = tree.filter(n => n.img).length;
         doneCountEl.textContent = doneCount;
+    }
+
+    function findNodeAtPoint(x, y) {
+        for (let i = tree.length - 1; i >= 0; i--) {
+            const node = tree[i];
+            const pos = nodePositions[node.id];
+            if (!pos) continue;
+            if (x > pos.x - pos.w / 2 && x < pos.x + pos.w / 2 &&
+                y > pos.y - pos.h / 2 && y < pos.y + pos.h / 2) {
+                return { node, pos };
+            }
+        }
+        return null;
     }
 
 
@@ -353,8 +581,67 @@ const sketch = (p) => {
         }
     };
 
+    p.mousePressed = () => {
+        dragMoved = false;
+        draggingNodeId = null;
+        panActive = false;
+
+        if (!isGenerating && layoutMode === 'tree') {
+            const hit = findNodeAtPoint(p.mouseX, p.mouseY);
+            if (hit) {
+                draggingNodeId = hit.node.id;
+                dragOffsetX = p.mouseX - hit.pos.x;
+                dragOffsetY = p.mouseY - hit.pos.y;
+                savedTreePositions = null;
+                return;
+            }
+        }
+
+        if (tree.length === 0) return;
+        panActive = true;
+        panLastX = p.mouseX;
+        panLastY = p.mouseY;
+    };
+
+    p.mouseDragged = () => {
+        if (draggingNodeId && layoutMode === 'tree') {
+            const pos = nodePositions[draggingNodeId];
+            if (!pos) return;
+
+            pos.x = p.mouseX - dragOffsetX;
+            pos.y = p.mouseY - dragOffsetY;
+            dragMoved = true;
+            return;
+        }
+
+        if (!panActive) return;
+
+        const dx = p.mouseX - panLastX;
+        const dy = p.mouseY - panLastY;
+        if (dx === 0 && dy === 0) return;
+
+        Object.values(nodePositions).forEach(pos => {
+            if (!pos) return;
+            pos.x += dx;
+            pos.y += dy;
+        });
+
+        panLastX = p.mouseX;
+        panLastY = p.mouseY;
+        dragMoved = true;
+    };
+
+    p.mouseReleased = () => {
+        draggingNodeId = null;
+        panActive = false;
+    };
+
     p.mouseClicked = () => {
-        if(isGenerating) return;
+        if(isGenerating || draggingNodeId || dragMoved) {
+            dragMoved = false;
+            return;
+        }
+        dragMoved = false;
 
         Object.entries(nodePositions).forEach(([id, pos]) => {
             const node = tree.find(n => n.id === id);
@@ -375,7 +662,7 @@ const sketch = (p) => {
         const w = canvasContainer.offsetWidth;
         const h = canvasContainer.offsetHeight;
         p.resizeCanvas(w, h);
-        nodePositions = calculateLayout(tree, p.width, p.height);
+        nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
     };
 };
 
