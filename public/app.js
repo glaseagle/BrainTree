@@ -12,8 +12,20 @@ const sketch = (p) => {
     let activeJobs = 0;
     let layoutMode = 'tree';
     let branchCount = 2;
-    let organizeBtn = null;
+    let maxGenerations = 3;
+    let organizeSpectrumBtn = null;
+    let organizeGridBtn = null;
+    let savedTreePositions = null;
+    let draggingNodeId = null;
+    let dragOffsetX = 0;
+    let dragOffsetY = 0;
+    let dragMoved = false;
+    let panActive = false;
+    let panLastX = 0;
+    let panLastY = 0;
     const MAX_CONCURRENT_JOBS = 3;
+    const MIN_GENERATIONS = 1;
+    const MAX_GENERATIONS = 5;
 
     const fileUpload = document.getElementById('file-upload');
     const sourceToggle = document.getElementById('source-toggle');
@@ -21,6 +33,7 @@ const sketch = (p) => {
     const resetBtn = document.getElementById('reset-btn');
     const themeToggle = document.getElementById('theme-toggle');
     const branchInput = document.getElementById('branch-count');
+    const generationInput = document.getElementById('generation-count');
     const layoutControls = document.getElementById('layout-controls');
     const tooltip = document.getElementById('tooltip');
     const modal = document.getElementById('modal');
@@ -58,6 +71,8 @@ const sketch = (p) => {
         closeModal.onclick = () => modal.style.display = "none";
         branchInput.value = branchCount;
         branchInput.addEventListener('change', handleBranchChange);
+        generationInput.value = maxGenerations;
+        generationInput.addEventListener('change', handleGenerationChange);
 
         if (localStorage.getItem('theme') === 'dark') {
             document.body.classList.add('dark-theme');
@@ -110,7 +125,26 @@ const sketch = (p) => {
         if (!isGenerating && tree.length > 0) {
             layoutMode = 'tree';
             nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
-            refreshOrganizeButtonState();
+            savedTreePositions = null;
+            updateOrganizeButtonsState();
+        }
+    }
+
+    function handleGenerationChange(e) {
+        const parsed = parseInt(e.target.value, 10);
+        if (Number.isNaN(parsed)) {
+            e.target.value = maxGenerations;
+            return;
+        }
+
+        const clamped = Math.min(Math.max(parsed, MIN_GENERATIONS), MAX_GENERATIONS);
+        maxGenerations = clamped;
+        e.target.value = maxGenerations;
+
+        if (!isGenerating && tree.length > 0 && layoutMode === 'tree') {
+            nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+            savedTreePositions = null;
+            updateOrganizeButtonsState();
         }
     }
 
@@ -149,7 +183,9 @@ const sketch = (p) => {
         }];
         
         nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+        savedTreePositions = null;
         updateButtonStates();
+        updateOrganizeButtonsState();
     }
 
     function startGeneration() {
@@ -162,11 +198,18 @@ const sketch = (p) => {
             return;
         }
 
+        const requestedGenerations = parseInt(generationInput.value, 10);
+        if (!Number.isNaN(requestedGenerations)) {
+            maxGenerations = Math.min(Math.max(requestedGenerations, MIN_GENERATIONS), MAX_GENERATIONS);
+            generationInput.value = maxGenerations;
+        }
+
         layoutMode = 'tree';
         if (tree.length > 0) {
             nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
         }
-        removeOrganizeButton();
+        savedTreePositions = null;
+        removeOrganizeButtons();
 
         isGenerating = true;
         p.frameRate(30);
@@ -177,7 +220,7 @@ const sketch = (p) => {
     }
 
     function branch(parentNode) {
-        if (parentNode.depth >= 3) return;
+        if (parentNode.depth >= maxGenerations) return;
 
         const childrenToCreate = getChildrenBrainTypes(parentNode.brain);
 
@@ -200,6 +243,7 @@ const sketch = (p) => {
             jobQueue.push({ node: newNode, parentB64: parentNode.srcB64 });
         });
         nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+        savedTreePositions = null;
         updateProgress();
         processQueue();
     }
@@ -265,7 +309,7 @@ const sketch = (p) => {
                 isGenerating = false;
                 p.frameRate(10);
                 updateButtonStates();
-                maybeCreateOrganizeButton();
+                maybeCreateOrganizeButtons();
             }
         }
     }
@@ -277,16 +321,19 @@ const sketch = (p) => {
         tree = [];
         nodePositions = {};
         layoutMode = 'tree';
+        savedTreePositions = null;
         if (useWebcam && video) {
             // keep video running
         } else {
             sourceImg = null;
             fileUpload.value = '';
         }
-        removeOrganizeButton();
+        removeOrganizeButtons();
         branchInput.value = branchCount;
+        generationInput.value = maxGenerations;
         updateButtonStates();
         updateProgress();
+        updateOrganizeButtonsState();
     }
 
     function updateButtonStates() {
@@ -294,52 +341,133 @@ const sketch = (p) => {
         resetBtn.disabled = tree.length === 0 || isGenerating;
         fileUpload.disabled = isGenerating;
         branchInput.disabled = isGenerating;
-        if (organizeBtn) {
-            organizeBtn.disabled = isGenerating;
+        generationInput.disabled = isGenerating;
+        if (organizeSpectrumBtn) {
+            organizeSpectrumBtn.disabled = isGenerating || !canOrganize();
+        }
+        if (organizeGridBtn) {
+            organizeGridBtn.disabled = isGenerating || !canOrganize();
         }
     }
 
-    function maybeCreateOrganizeButton() {
+    function canOrganize() {
+        return tree.length > 0 && tree.every(node => node.img);
+    }
+
+    function maybeCreateOrganizeButtons() {
         if (!layoutControls) return;
 
-        const allImagesReady = tree.length > 0 && tree.every(node => node.img);
-        if (!allImagesReady) {
-            if (organizeBtn) {
-                organizeBtn.disabled = true;
-            }
+        if (!canOrganize()) {
+            updateOrganizeButtonsState();
             return;
         }
 
-        if (!organizeBtn) {
-            organizeBtn = document.createElement('button');
-            organizeBtn.id = 'organize-btn';
-            organizeBtn.type = 'button';
-            organizeBtn.addEventListener('click', toggleLayoutMode);
-            layoutControls.appendChild(organizeBtn);
+        if (!organizeSpectrumBtn) {
+            organizeSpectrumBtn = document.createElement('button');
+            organizeSpectrumBtn.id = 'organize-spectrum-btn';
+            organizeSpectrumBtn.type = 'button';
+            organizeSpectrumBtn.textContent = 'Organize: Spectrum';
+            organizeSpectrumBtn.addEventListener('click', handleOrganizeSpectrum);
+            layoutControls.appendChild(organizeSpectrumBtn);
         }
 
-        organizeBtn.disabled = false;
-        refreshOrganizeButtonState();
+        if (!organizeGridBtn) {
+            organizeGridBtn = document.createElement('button');
+            organizeGridBtn.id = 'organize-grid-btn';
+            organizeGridBtn.type = 'button';
+            organizeGridBtn.textContent = 'Organize: Grid';
+            organizeGridBtn.addEventListener('click', handleOrganizeGrid);
+            layoutControls.appendChild(organizeGridBtn);
+        }
+
+        updateOrganizeButtonsState();
+        updateButtonStates();
     }
 
-    function removeOrganizeButton() {
-        if (organizeBtn) {
-            organizeBtn.removeEventListener('click', toggleLayoutMode);
-            organizeBtn.remove();
-            organizeBtn = null;
+    function removeOrganizeButtons() {
+        if (organizeSpectrumBtn) {
+            organizeSpectrumBtn.removeEventListener('click', handleOrganizeSpectrum);
+            organizeSpectrumBtn.remove();
+            organizeSpectrumBtn = null;
+        }
+        if (organizeGridBtn) {
+            organizeGridBtn.removeEventListener('click', handleOrganizeGrid);
+            organizeGridBtn.remove();
+            organizeGridBtn = null;
+        }
+        savedTreePositions = null;
+    }
+
+    function updateOrganizeButtonsState() {
+        const activeSpectrum = layoutMode === 'spectrum';
+        const activeGrid = layoutMode === 'grid';
+
+        if (organizeSpectrumBtn) {
+            organizeSpectrumBtn.textContent = 'Organize: Spectrum';
+            organizeSpectrumBtn.disabled = isGenerating || !canOrganize();
+            organizeSpectrumBtn.setAttribute('aria-pressed', activeSpectrum);
+            organizeSpectrumBtn.title = activeSpectrum ? 'Restore tree layout' : 'Arrange nodes along a spectrum';
+        }
+
+        if (organizeGridBtn) {
+            organizeGridBtn.textContent = 'Organize: Grid';
+            organizeGridBtn.disabled = isGenerating || !canOrganize();
+            organizeGridBtn.setAttribute('aria-pressed', activeGrid);
+            organizeGridBtn.title = activeGrid ? 'Restore tree layout' : 'Arrange nodes on a grid';
         }
     }
 
-    function refreshOrganizeButtonState() {
-        if (!organizeBtn) return;
-        organizeBtn.textContent = layoutMode === 'grid' ? 'Back to Tree' : 'Organize Grid';
+    function handleOrganizeSpectrum() {
+        if (!canOrganize()) return;
+
+        if (layoutMode === 'spectrum') {
+            restoreTreeLayout();
+        } else {
+            setLayoutMode('spectrum');
+        }
+
+        updateOrganizeButtonsState();
     }
 
-    function toggleLayoutMode() {
-        if (tree.length === 0) return;
-        layoutMode = layoutMode === 'grid' ? 'tree' : 'grid';
+    function handleOrganizeGrid() {
+        if (!canOrganize()) return;
+
+        if (layoutMode === 'grid') {
+            restoreTreeLayout();
+        } else {
+            setLayoutMode('grid');
+        }
+
+        updateOrganizeButtonsState();
+    }
+
+    function setLayoutMode(newMode) {
+        if (layoutMode === newMode || tree.length === 0) return;
+
+        if (layoutMode === 'tree' && newMode !== 'tree') {
+            savedTreePositions = clonePositions(nodePositions);
+        }
+
+        layoutMode = newMode;
         nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
-        refreshOrganizeButtonState();
+    }
+
+    function restoreTreeLayout() {
+        layoutMode = 'tree';
+        if (savedTreePositions) {
+            nodePositions = clonePositions(savedTreePositions);
+        } else {
+            nodePositions = calculateLayout(tree, p.width, p.height, { layoutMode });
+        }
+        savedTreePositions = null;
+    }
+
+    function clonePositions(positions) {
+        const cloned = {};
+        Object.entries(positions || {}).forEach(([id, pos]) => {
+            cloned[id] = { ...pos };
+        });
+        return cloned;
     }
 
     function updateProgress() {
@@ -347,6 +475,19 @@ const sketch = (p) => {
         runningCountEl.textContent = activeJobs;
         const doneCount = tree.filter(n => n.img).length;
         doneCountEl.textContent = doneCount;
+    }
+
+    function findNodeAtPoint(x, y) {
+        for (let i = tree.length - 1; i >= 0; i--) {
+            const node = tree[i];
+            const pos = nodePositions[node.id];
+            if (!pos) continue;
+            if (x > pos.x - pos.w / 2 && x < pos.x + pos.w / 2 &&
+                y > pos.y - pos.h / 2 && y < pos.y + pos.h / 2) {
+                return { node, pos };
+            }
+        }
+        return null;
     }
 
 
@@ -440,8 +581,67 @@ const sketch = (p) => {
         }
     };
 
+    p.mousePressed = () => {
+        dragMoved = false;
+        draggingNodeId = null;
+        panActive = false;
+
+        if (!isGenerating && layoutMode === 'tree') {
+            const hit = findNodeAtPoint(p.mouseX, p.mouseY);
+            if (hit) {
+                draggingNodeId = hit.node.id;
+                dragOffsetX = p.mouseX - hit.pos.x;
+                dragOffsetY = p.mouseY - hit.pos.y;
+                savedTreePositions = null;
+                return;
+            }
+        }
+
+        if (tree.length === 0) return;
+        panActive = true;
+        panLastX = p.mouseX;
+        panLastY = p.mouseY;
+    };
+
+    p.mouseDragged = () => {
+        if (draggingNodeId && layoutMode === 'tree') {
+            const pos = nodePositions[draggingNodeId];
+            if (!pos) return;
+
+            pos.x = p.mouseX - dragOffsetX;
+            pos.y = p.mouseY - dragOffsetY;
+            dragMoved = true;
+            return;
+        }
+
+        if (!panActive) return;
+
+        const dx = p.mouseX - panLastX;
+        const dy = p.mouseY - panLastY;
+        if (dx === 0 && dy === 0) return;
+
+        Object.values(nodePositions).forEach(pos => {
+            if (!pos) return;
+            pos.x += dx;
+            pos.y += dy;
+        });
+
+        panLastX = p.mouseX;
+        panLastY = p.mouseY;
+        dragMoved = true;
+    };
+
+    p.mouseReleased = () => {
+        draggingNodeId = null;
+        panActive = false;
+    };
+
     p.mouseClicked = () => {
-        if(isGenerating) return;
+        if(isGenerating || draggingNodeId || dragMoved) {
+            dragMoved = false;
+            return;
+        }
+        dragMoved = false;
 
         Object.entries(nodePositions).forEach(([id, pos]) => {
             const node = tree.find(n => n.id === id);
