@@ -60,6 +60,15 @@ body {
     color: var(--text-color);
 }
 
+#generation-count {
+    width: 60px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background-color: var(--control-bg);
+    color: var(--text-color);
+}
+
 .button, button {
     padding: 8px 12px;
     border-radius: 6px;
